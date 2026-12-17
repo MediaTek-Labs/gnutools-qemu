@@ -779,7 +779,6 @@ enum {
     NM_RADDU_W_QB       = 0x78,
 
     NM_BITSWAP          = 0x05,
-    NM_WSBH             = 0x3d,
 };
 
 /* PP.SR instruction pool */
@@ -1169,10 +1168,7 @@ static void gen_compute_branch_nm(DisasContext *ctx, uint32_t opc,
                             ctx->base.pc_next + insn_bytes);
             ctx->hflags |= MIPS_HFLAG_B;
             break;
-        case OPC_BNE:     /* rx != rx        */
-            tcg_gen_movi_tl(cpu_gpr[31], ctx->base.pc_next + 8);
-            /* Skip the instruction in the delay slot */
-            ctx->base.pc_next += 4;
+        case OPC_BNE:     /* rx != rx, treat ast NOP */
             goto out;
         case OPC_JR:
             ctx->hflags |= MIPS_HFLAG_BR;
@@ -1217,7 +1213,9 @@ static void gen_compute_branch_nm(DisasContext *ctx, uint32_t opc,
     ctx->btarget = btgt;
 
  out:
-    if (insn_bytes == 2) {
+    /* Only mark as _B16 if already effectively a branch */
+    /* Skip this for NOPs, like: bnec rt,rt,offset */
+    if (insn_bytes == 2 && ((ctx->hflags & MIPS_HFLAG_BMASK_BASE) != 0)) {
         ctx->hflags |= MIPS_HFLAG_B16;
     }
 }
@@ -2113,9 +2111,6 @@ static void gen_pool32axf_4_nanomips_insn(DisasContext *ctx, uint32_t opc,
     case NM_CLZ:
         check_nms(ctx);
         gen_cl(ctx, OPC_CLZ, ret, rs);
-        break;
-    case NM_WSBH:
-        gen_bshfl(ctx, OPC_WSBH, ret, rs);
         break;
     default:
         gen_reserved_instruction(ctx);
@@ -4407,7 +4402,6 @@ static int decode_nanomips_32_48_opc(CPUMIPSState *env, DisasContext *ctx)
             case NM_BLTC:
                 if (rs != 0 && rt != 0 && rs == rt) {
                     /* NOP */
-                    ctx->hflags |= MIPS_HFLAG_FBNSLOT;
                 } else {
                     gen_compute_compact_branch_nm(ctx, OPC_BLTC, rs, rt, s);
                 }
@@ -4415,7 +4409,6 @@ static int decode_nanomips_32_48_opc(CPUMIPSState *env, DisasContext *ctx)
             case NM_BLTUC:
                 if (rs == 0 || rs == rt) {
                     /* NOP */
-                    ctx->hflags |= MIPS_HFLAG_FBNSLOT;
                 } else {
                     gen_compute_compact_branch_nm(ctx, OPC_BLTUC, rs, rt, s);
                 }

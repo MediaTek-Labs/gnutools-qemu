@@ -26,6 +26,7 @@
 #include "semihosting/semihost.h"
 #include "semihosting/console.h"
 #include "semihosting/syscalls.h"
+#include "semihosting/guestfd.h"
 #include "internal.h"
 
 typedef enum UHIOp {
@@ -216,12 +217,38 @@ static void uhi_fstat_cb(CPUState *cs, uint64_t ret, int err)
     uhi_cb(cs, ret, err);
 }
 
+/*
+ * Since QEMU 7.1 the guest fds 0, 1 and 2 are the semihosting console. It
+ * gets input only from a chardev (-semihosting-config chardev=...) and never
+ * reports EOF, so without a chardev a read from stdin blocks forever. In that
+ * case give the UHI guest the host's stdin, stdout and stderr, as QEMU did
+ * before 7.1 and as Hexagon semihosting does.
+ */
+static void uhi_init_stdio(void)
+{
+    static bool done;
+
+    if (done) {
+        return;
+    }
+    done = true;
+
+    if (use_gdb_syscalls() || qemu_semihosting_console_has_chardev()) {
+        return;
+    }
+    associate_guestfd(0, STDIN_FILENO);
+    associate_guestfd(1, STDOUT_FILENO);
+    associate_guestfd(2, STDERR_FILENO);
+}
+
 void mips_semihosting(CPUMIPSState *env)
 {
     CPUState *cs = env_cpu(env);
     target_ulong *gpr = env->active_tc.gpr;
     const UHIOp op = gpr[25];
     char *p;
+
+    uhi_init_stdio();
 
     switch (op) {
     case UHI_exit:
